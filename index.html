@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>我的網頁作品</title>
+<meta name="description" content="自動列出這個 GitHub 帳號所有已發佈的網頁專案">
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1c2430;--sub:#5b6878;--line:#e2e6eb;--accent:#1f6feb;--chip:#eef3fb}
+  @media (prefers-color-scheme:dark){:root{--bg:#0f1419;--card:#171d24;--ink:#e6edf3;--sub:#9aa7b4;--line:#28313b;--accent:#58a6ff;--chip:#1c2633}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif}
+  header{max-width:1100px;margin:0 auto;padding:40px 20px 8px}
+  h1{margin:0 0 4px;font-size:28px}
+  header p{margin:0;color:var(--sub)}
+  .bar{max-width:1100px;margin:16px auto 0;padding:0 20px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .bar input,.bar select{font:inherit;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
+  .bar input{flex:1;min-width:200px}
+  #count{color:var(--sub);font-size:14px}
+  main{max-width:1100px;margin:0 auto;padding:16px 20px 60px}
+  h2{font-size:17px;margin:28px 0 12px;color:var(--sub);font-weight:600}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:8px;transition:transform .15s,box-shadow .15s}
+  .card:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(0,0,0,.08)}
+  .card h3{margin:0;font-size:18px;line-height:1.4}
+  .card h3 a{color:var(--ink);text-decoration:none}
+  .card h3 a:hover{color:var(--accent)}
+  .repo{font:13px ui-monospace,Consolas,monospace;color:var(--sub)}
+  .desc{color:var(--sub);font-size:14.5px;flex:1;margin:0}
+  .meta{display:flex;gap:6px;flex-wrap:wrap}
+  .chip{font-size:12.5px;background:var(--chip);border-radius:20px;padding:2px 10px;color:var(--sub)}
+  .chip.vr{color:#b45309;background:#fdf1dc}
+  @media (prefers-color-scheme:dark){.chip.vr{color:#f0b35a;background:#3a2a12}}
+  .actions{display:flex;gap:8px;margin-top:4px}
+  .btn{font-size:14px;text-decoration:none;padding:7px 14px;border-radius:9px;border:1px solid var(--line);color:var(--ink)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  .msg{color:var(--sub);padding:30px 0}
+  footer{text-align:center;color:var(--sub);font-size:13px;padding:0 20px 30px}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">我的網頁作品</h1>
+  <p id="lead">這個頁面會自動讀取 GitHub 帳號的公開專案，新增專案後約 10 分鐘內會出現。</p>
+</header>
+<div class="bar">
+  <input id="q" type="search" placeholder="搜尋名稱或說明…">
+  <select id="sort">
+    <option value="updated">最近更新</option>
+    <option value="created">最新建立</option>
+    <option value="name">名稱</option>
+  </select>
+  <span id="count"></span>
+</div>
+<main>
+  <div id="out"><p class="msg">讀取中…</p></div>
+</main>
+<footer id="foot"></footer>
+
+<script>
+// 帳號：放在 <帳號>.github.io 上就自動用那個帳號；本機預覽時用預設值
+const host = location.hostname;
+const USER = host.endsWith('.github.io') ? host.split('.')[0] : 'hello-swing';
+const SITE = `https://${USER}.github.io`;
+const CACHE_KEY = 'portal-cache-v1', CACHE_MIN = 10;
+const $ = id => document.getElementById(id);
+$('foot').innerHTML = `資料來源：<a href="https://github.com/${USER}">github.com/${USER}</a>（GitHub 公開 API，約 10 分鐘更新一次快取）`;
+
+let projects = [];
+
+async function load() {
+  const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
+  if (cached && cached.user === USER && Date.now() - cached.t < CACHE_MIN * 60e3) { projects = cached.list; render(); return; }
+
+  let repos;
+  try {
+    const r = await fetch(`https://api.github.com/users/${USER}/repos?per_page=100&sort=updated`);
+    if (r.status === 403) throw new Error('GitHub API 暫時限制查詢次數（每小時 60 次），請稍後再試');
+    if (!r.ok) throw new Error('GitHub API 回應 ' + r.status);
+    repos = await r.json();
+  } catch (e) {
+    if (cached) { projects = cached.list; render(); return; }
+    $('out').innerHTML = `<p class="msg">讀不到專案清單：${esc(e.message)}</p>`; return;
+  }
+
+  const self = `${USER}.github.io`.toLowerCase();
+  repos = repos.filter(r => !r.fork && r.name.toLowerCase() !== self);
+  projects = repos.map(r => ({
+    repo: r.name, url: r.html_url, pages: r.has_pages ? `${SITE}/${r.name}/` : null,
+    title: r.name, desc: r.description || '', topics: r.topics || [], lang: r.language,
+    updated: r.pushed_at || r.updated_at, created: r.created_at, vr: false
+  }));
+  render();
+
+  // 補抓每個網頁自己的 <title>、說明，並偵測是否為 VR 頁
+  await Promise.all(projects.filter(p => p.pages).map(async p => {
+    try {
+      const res = await fetch(p.pages);
+      if (!res.ok) return;
+      const html = await res.text();
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const t = doc.querySelector('title')?.textContent.trim();
+      const d = doc.querySelector('meta[name="description"]')?.content.trim();
+      if (t) p.title = t;
+      if (!p.desc && d) p.desc = d;
+      if (!p.desc) p.desc = guessDesc(doc);
+      p.vr = /immersive-vr|navigator\.xr|VRButton/.test(html);
+    } catch {}
+  }));
+  localStorage.setItem(CACHE_KEY, JSON.stringify({ user: USER, t: Date.now(), list: projects }));
+  render();
+}
+
+// 沒寫說明時，取頁面第一段看得到的文字
+function guessDesc(doc) {
+  for (const el of doc.querySelectorAll('p, h2, .lead, .subtitle')) {
+    const s = el.textContent.replace(/\s+/g, ' ').trim();
+    if (s.length >= 8) return s.length > 90 ? s.slice(0, 88) + '…' : s;
+  }
+  return '';
+}
+
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+const fmt = s => new Date(s).toLocaleDateString('zh-TW', { year: 'numeric', month: 'long', day: 'numeric' });
+
+function card(p) {
+  const chips = [p.vr ? '<span class="chip vr">VR</span>' : '', p.lang ? `<span class="chip">${esc(p.lang)}</span>` : '',
+    ...p.topics.map(t => `<span class="chip">${esc(t)}</span>`), `<span class="chip">更新於 ${fmt(p.updated)}</span>`].join('');
+  const main = p.pages || p.url;
+  return `<article class="card">
+    <h3><a href="${main}">${esc(p.title)}</a></h3>
+    <div class="repo">${esc(p.repo)}</div>
+    <p class="desc">${esc(p.desc) || '（沒有說明）'}</p>
+    <div class="meta">${chips}</div>
+    <div class="actions">
+      ${p.pages ? `<a class="btn primary" href="${p.pages}">開啟網頁</a>` : ''}
+      <a class="btn" href="${p.url}">原始碼</a>
+    </div></article>`;
+}
+
+function render() {
+  const q = $('q').value.trim().toLowerCase(), by = $('sort').value;
+  let list = projects.filter(p => !q || (p.title + ' ' + p.repo + ' ' + p.desc + ' ' + p.topics.join(' ')).toLowerCase().includes(q));
+  list.sort(by === 'name' ? (a, b) => a.title.localeCompare(b.title, 'zh-Hant') : (a, b) => new Date(b[by]) - new Date(a[by]));
+  const live = list.filter(p => p.pages), other = list.filter(p => !p.pages);
+  $('count').textContent = `共 ${live.length} 個網頁` + (other.length ? `、${other.length} 個其他專案` : '');
+  if (!list.length) { $('out').innerHTML = `<p class="msg">${projects.length ? '沒有符合的專案' : '這個帳號還沒有公開專案'}</p>`; return; }
+  $('out').innerHTML =
+    (live.length ? `<h2>已發佈的網頁</h2><div class="grid">${live.map(card).join('')}</div>` : '') +
+    (other.length ? `<h2>其他專案（沒有開啟 GitHub Pages）</h2><div class="grid">${other.map(card).join('')}</div>` : '');
+}
+
+$('q').addEventListener('input', render);
+$('sort').addEventListener('change', render);
+load();
+</script>
+</body>
+</html>
